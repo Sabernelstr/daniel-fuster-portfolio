@@ -1,5 +1,7 @@
 # Daniel Fuster Portfolio
 
+[![Daniel Fuster Portfolio preview](img/og.png)](https://www.danielfuster.cv)
+
 Live at https://www.danielfuster.cv
 
 The portfolio of Daniel Fuster, AI Automation Architect and Builder, and Materials Science and Engineering student at Obafemi Awolowo University. It presents live products and automation systems built in public.
