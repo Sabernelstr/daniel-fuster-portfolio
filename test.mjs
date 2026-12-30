@@ -5,12 +5,13 @@ import fs from 'fs';
 import path from 'path';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
-const MIME = { '.html':'text/html','.js':'text/javascript','.css':'text/css','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.gif':'image/gif' };
+const MIME = { '.html':'text/html','.js':'text/javascript','.css':'text/css','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.gif':'image/gif','.xml':'application/xml','.txt':'text/plain' };
 const server = http.createServer((req,res)=>{
   let f;
   try { f = path.resolve(ROOT, '.' + decodeURIComponent(req.url.split('?')[0])); }
   catch { res.writeHead(400); res.end(); return; }
   if (req.url === '/') f = path.join(ROOT,'index.html');
+  try { if (fs.statSync(f).isDirectory()) f = path.join(f,'index.html'); } catch {}
   if (f !== ROOT && !f.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end(); return; }
   fs.readFile(f,(e,d)=>{ if(e){res.writeHead(404);res.end()} else {res.writeHead(200,{'Content-Type':MIME[path.extname(f)]||'application/octet-stream'});res.end(d)} });
 });
@@ -202,6 +203,45 @@ await new Promise(r=>setTimeout(r,700));
 await (await page.$('footer')).screenshot({path:path.join(ROOT,'screenshots','footer-mobile.png')});
 console.log('shot footer-mobile.png');
 
+
+// SEO: robots, sitemap, schema, subpages
+const seoFetch = async (u)=>{ const r=await fetch(`http://localhost:${port}${u}`); return {status:r.status, text:await r.text()}; };
+const robots = await seoFetch('/robots.txt');
+const sitemap = await seoFetch('/sitemap.xml');
+const seoPages = {};
+for (const u of ['/about','/projects/open-books-africa','/projects/new-year-goals-wall','/projects/rook-survives']) {
+  const r = await seoFetch(u);
+  const ld = r.text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  let schemaOk=false; try { const j=JSON.parse(ld[1]); schemaOk=JSON.stringify(j).includes('RookSurvivesOfficial') && JSON.stringify(j).includes('Obafemi Awolowo University'); } catch {}
+  seoPages[u]={status:r.status, canonical:r.text.includes(`rel="canonical" href="https://danielfuster.cv${u}"`),
+    title:/<title>[^<]*Daniel Fuster/.test(r.text), schemaOk,
+    homeLink:r.text.includes('href="/"'), words:r.text.replace(/<[^>]+>/g,' ').split(/\s+/).length};
+}
+await page.setViewport({ width:1440, height:900 });
+await page.goto(`http://localhost:${port}/about`, { waitUntil:'networkidle2', timeout:60000 });
+await new Promise(r=>setTimeout(r,800));
+await shot('seo-about-desktop.png');
+const aboutPage = await page.evaluate(()=>({h1:document.querySelector('h1')?.textContent, overflow:document.documentElement.scrollWidth>innerWidth+1}));
+await page.setViewport({ width:390, height:780 });
+await page.goto(`http://localhost:${port}/projects/open-books-africa`, { waitUntil:'networkidle2', timeout:60000 });
+await new Promise(r=>setTimeout(r,800));
+await shot('seo-project-mobile.png');
+const projMobile = await page.evaluate(()=>({h1:document.querySelector('h1')?.textContent, overflow:document.documentElement.scrollWidth>innerWidth+1}));
+const homeSeo = await seoFetch('/');
+const homeLd = homeSeo.text.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+let homeSchema={}; try { homeSchema=JSON.parse(homeLd[1]); } catch {}
+const homeSchemaStr=JSON.stringify(homeSchema);
+const seo = { robots: robots.status===200 && robots.text.includes('Sitemap: https://danielfuster.cv/sitemap.xml'),
+  sitemap: sitemap.status===200 && ['/about','/projects/open-books-africa','/projects/new-year-goals-wall','/projects/rook-survives'].every(u=>sitemap.text.includes('https://danielfuster.cv'+u)),
+  pages: seoPages, aboutPage, projMobile,
+  homeMeta: homeSeo.text.includes('twitter:site') && homeSeo.text.includes('og:site_name') && homeSeo.text.includes('Nigerian AI automation architect'),
+  homeSchema: homeSchemaStr.includes('ProfilePage') && homeSchemaStr.includes('RookSurvivesOfficial') && homeSchemaStr.includes('Sabernelstr') && homeSchemaStr.includes('knowsAbout'),
+  internalLinks: homeSeo.text.includes('href="/about"') && homeSeo.text.includes('href="/projects/open-books-africa"') && homeSeo.text.includes('href="/projects/rook-survives"') };
+console.log('seo', JSON.stringify(seo));
+const seoPass = seo.robots && seo.sitemap && seo.homeMeta && seo.homeSchema && seo.internalLinks
+  && Object.values(seoPages).every(pg=>pg.status===200 && pg.canonical && pg.title && pg.schemaOk && pg.homeLink)
+  && seoPages['/about'].words>600 && !aboutPage.overflow && !projMobile.overflow;
+
 const sorted = [...checks.order].sort((x,y)=>x-y);
 const pass = checks.masthead==='PORTFOLIO' && checks.pillnav && checks.pillLinks.includes('Studio')
   && checks.orbits===3 && checks.heroChar && checks.sun && checks.studio && checks.studioCards===4 && checks.studioPoses===4 && checks.deptMaterials>=2 && !checks.deptOld && !checks.poseTextOverlap && !checks.cartoonRoom
@@ -220,7 +260,7 @@ const pass = checks.masthead==='PORTFOLIO' && checks.pillnav && checks.pillLinks
   && !navUp.hidden && navUp.scrolled && navUp.visibility==='visible' && /blur\(22px\)/.test(navUp.pillBlur)
   && navMobDown.hidden && navMobDown.visibility==='hidden'
   && !navMobUp.hidden && navMobUp.scrolled && navMobUp.visibility==='visible'
-  && !mob.overflow && !mobPoseOverlap && workMobile.display==='block' && workMobile.overflowX==='visible' && !workMobile.railScrollable && workMobile.foot==='none' && workMobile.stacked && workMobile.sameLeft && !workMobile.perchTextOverlap && mob.menuOpen && mob.heroChar && !mobOverflow2 && errors.length===0;
+  && seoPass && !mob.overflow && !mobPoseOverlap && workMobile.display==='block' && workMobile.overflowX==='visible' && !workMobile.railScrollable && workMobile.foot==='none' && workMobile.stacked && workMobile.sameLeft && !workMobile.perchTextOverlap && mob.menuOpen && mob.heroChar && !mobOverflow2 && errors.length===0;
 console.log('errors', JSON.stringify(errors));
 console.log(pass ? 'TESTS PASS' : 'TESTS CHECK');
 await browser.close(); server.close();
